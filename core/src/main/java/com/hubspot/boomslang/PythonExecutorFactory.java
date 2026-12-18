@@ -67,10 +67,12 @@ public class PythonExecutorFactory {
     "com.hubspot.boomslang.compiled.PythonWasmMachine";
   private static final String PYTHON_LIB_DIR = "usr/local/lib/python3.14";
   private static final long WASM_THREAD_STACK_SIZE = 16L * 1024 * 1024;
+  public static final int DEFAULT_EXECUTOR_THREADS = 10;
 
   private final WasmModule module;
   private final Path extractedPythonPath;
   private final ExecutorService executorService;
+  private final int executorThreads;
   private final boolean aotAvailable;
   private final RuntimeImage runtimeImage;
   private final HostFunction[] factoryHostFunctions;
@@ -90,7 +92,8 @@ public class PythonExecutorFactory {
       builder.wasmModule != null
         ? builder.wasmModule
         : loadWasmModule(builder.wasmResource);
-    this.executorService = createWasmExecutorService();
+    this.executorThreads = builder.executorThreads;
+    this.executorService = createWasmExecutorService(executorThreads);
     this.factoryHostFunctions = builder.hostFunctions.toArray(new HostFunction[0]);
     this.extensionFactories = List.copyOf(builder.extensionFactories);
     HostFunction[] initializationHostFunctions = createHostFunctions();
@@ -586,7 +589,12 @@ public class PythonExecutorFactory {
     Files.createDirectories(sitePackagesDir);
   }
 
-  private ExecutorService createWasmExecutorService() {
+  /** How many tasks the WASM thread pool runs at once; later tasks wait in its queue. */
+  public int getExecutorThreads() {
+    return executorThreads;
+  }
+
+  private ExecutorService createWasmExecutorService(int threads) {
     ThreadFactory threadFactory = new ThreadFactory() {
       private final ThreadGroup group = new ThreadGroup("python-executor");
       private final AtomicInteger threadNumber = new AtomicInteger(1);
@@ -605,8 +613,8 @@ public class PythonExecutorFactory {
     };
 
     return new ThreadPoolExecutor(
-      10,
-      10,
+      threads,
+      threads,
       60L,
       TimeUnit.SECONDS,
       new LinkedBlockingQueue<>(),
@@ -632,8 +640,24 @@ public class PythonExecutorFactory {
     private Path stdlibPath;
     private String pythonHome = "/usr/local";
     private String pythonPath;
+    private int executorThreads = DEFAULT_EXECUTOR_THREADS;
 
     private Builder() {}
+
+    /**
+     * Sets how many tasks the WASM thread pool runs at once (default {@value
+     * PythonExecutorFactory#DEFAULT_EXECUTOR_THREADS}). Each thread reserves a 16 MB stack but
+     * commits only what the guest touches.
+     */
+    public Builder withExecutorThreads(int threads) {
+      if (threads <= 0) {
+        throw new IllegalArgumentException(
+          "executor threads must be positive: " + threads
+        );
+      }
+      this.executorThreads = threads;
+      return this;
+    }
 
     /**
      * Sets the classpath resource for the Python WASM binary. The default is {@code
