@@ -11,6 +11,12 @@
   <artifactId>boomslang-tests</artifactId>
   <name>${project.groupId}:${project.artifactId}</name>
 
+  <properties>
+    <!-- Static factories retain large WASM snapshots. Start each integration
+         test class in a fresh JVM so its heap budget is independent of test order. -->
+    <basepom.test.reuse-vm>false</basepom.test.reuse-vm>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.google.jimfs</groupId>
