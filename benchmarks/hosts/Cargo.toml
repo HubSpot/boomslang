@@ -1,0 +1,11 @@
+[package]
+name = "bench-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+publish = false
+
+[dependencies]
+anyhow = "1"
+wasmtime = { version = "36", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation", "cache"] }
+wasmtime-wasi = { version = "36", default-features = false, features = ["preview1"] }
