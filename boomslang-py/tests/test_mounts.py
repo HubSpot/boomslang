@@ -1,3 +1,7 @@
+import os
+
+import pytest
+
 from boomslang import Sandbox
 
 
@@ -50,3 +54,43 @@ def test_tmp_is_writable(sandbox):
         "print(open('/tmp/scratch.txt').read())"
     )
     assert result.stdout == "tmp\n", result.stderr
+
+
+def test_only_readonly_tree_is_recycled():
+    with Sandbox() as first:
+        if first._root is None or os.access(first._root / "usr", os.W_OK):
+            pytest.skip("requires a read-only single-root runtime")
+        original = (first._root / "usr").stat()
+        result = first.execute(
+            "secret = 42\n"
+            "for d in ('/tmp', '/work', '/lib'):\n"
+            "    open(d + '/previous', 'w').close()"
+        )
+        assert result.exit_code == 0, result.stderr
+
+    with Sandbox() as second:
+        assert os.path.samestat(original, (second._root / "usr").stat())
+        assert not os.access(second._root / "usr", os.W_OK)
+        result = second.execute(
+            "import os, wave\n"
+            "assert 'secret' not in globals()\n"
+            "for d in ('/tmp', '/work', '/lib'):\n"
+            "    assert not os.path.exists(d + '/previous')"
+        )
+        assert result.exit_code == 0, result.stderr
+        with Sandbox() as concurrent:
+            assert not os.path.samestat(original, (concurrent._root / "usr").stat())
+
+
+def test_replaced_usr_is_not_recycled(tmp_path):
+    from boomslang._layout import UsrCache
+
+    source = tmp_path / "source"
+    source.mkdir()
+    cache = UsrCache()
+    tree = tmp_path / "usr"
+    original = cache.acquire(source, tree)
+    tree.rename(tmp_path / "moved")
+    tree.mkdir(mode=0o555)
+    cache.release(source, tree, original)
+    assert tree.exists()

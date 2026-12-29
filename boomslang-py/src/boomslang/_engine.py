@@ -3,7 +3,7 @@ import threading
 import wasmtime
 
 from ._assets import wasm_path
-from ._layout import Layout, probe_layout
+from ._layout import Layout, UsrCache, probe_layout
 
 EPOCH_TICK_SECONDS = 0.01
 
@@ -38,6 +38,7 @@ class _Runtime:
         self._ticker_started = False
         self._layout: Layout | None = None
         self._layout_lock = threading.Lock()
+        self.usr_cache = UsrCache()
 
     def layout(self) -> Layout:
         """The guest filesystem layout baked into this runtime image,

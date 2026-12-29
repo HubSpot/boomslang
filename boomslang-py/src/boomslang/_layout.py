@@ -20,11 +20,13 @@ Rather than hardcoding either, probe_layout() instantiates a throwaway
 instance with marker directories and asks the guest what it sees.
 """
 
+import atexit
 import json
 import logging
 import os
 import shutil
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -189,6 +191,76 @@ def unprotect_tree(root: Path) -> None:
             os.chmod(dirpath, 0o755)
         except OSError:
             pass
+
+
+class UsrCache:
+    """Keep one idle read-only stdlib mirror outside all guest roots.
+
+    A rename transfers exclusive ownership. Overlapping guests build separate
+    mirrors. Never retain the root itself, writable directories or a Store.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._idle: tuple[Path, Path] | None = None
+        self._pid = os.getpid()
+        atexit.register(self._cleanup)
+
+    def acquire(self, source: Path, dest: Path) -> os.stat_result:
+        if self._pid == os.getpid():
+            with self._lock:
+                if self._idle is not None and self._idle[0] == source:
+                    _, cached = self._idle
+                    try:
+                        cached.rename(dest)
+                    except FileNotFoundError:
+                        # A temporary directory cleaner may have evicted it.
+                        self._idle = None
+                    except OSError:
+                        # For example, a new temp directory on another volume.
+                        pass
+                    else:
+                        self._idle = None
+                        cached.parent.rmdir()
+                        dest.chmod(0o555)
+                        return dest.lstat()
+        link_tree(source, dest)
+        return dest.lstat()
+
+    def release(self, source: Path, tree: Path, original: os.stat_result) -> None:
+        # The guest can rename entries in its root. Only take back the exact
+        # directory we installed. Privileged hosts can bypass mode bits.
+        if self._pid != os.getpid() or os.name != "posix":
+            if not tree.is_symlink():
+                unprotect_tree(tree)
+            return
+        try:
+            with self._lock:
+                if (
+                    self._idle is None
+                    and not os.access(tree, os.W_OK)
+                    and os.path.samestat(original, tree.lstat())
+                ):
+                    parent = Path(tempfile.mkdtemp(prefix="boomslang-idle-"))
+                    try:
+                        # Moving a directory changes its .. entry on macOS.
+                        tree.chmod(0o700)
+                        tree.rename(parent / "usr")
+                    except OSError:
+                        parent.rmdir()
+                        raise
+                    self._idle = (source, parent / "usr")
+                    return
+        except OSError:
+            pass  # Caching is optional. Fall back to normal scratch cleanup.
+        if not tree.is_symlink():
+            unprotect_tree(tree)
+
+    def _cleanup(self) -> None:
+        if self._pid == os.getpid() and self._idle is not None:
+            _, tree = self._idle
+            unprotect_tree(tree)
+            shutil.rmtree(tree.parent, ignore_errors=True)
 
 
 def sync_dirs(source: Path, dest: Path) -> None:
