@@ -125,6 +125,32 @@ public class CopyOnWriteMemoryTest {
   }
 
   @Test
+  public void itKeepsRestoredPagesPrivateWhenGrowthMakesThemVisible() {
+    int address = GOLDEN_PAGES * CopyOnWriteMemory.WASM_PAGE_SIZE;
+    int index = address / CopyOnWriteMemory.COW_PAGE_SIZE;
+    byte[] page = new byte[CopyOnWriteMemory.COW_PAGE_SIZE];
+    page[0] = 42;
+    CopyOnWriteMemory memory = new CopyOnWriteMemory(
+      golden(),
+      new MemoryLimits(GOLDEN_PAGES, MAX_PAGES),
+      -1,
+      Map.of(index, page)
+    );
+
+    page[0] = 0;
+    assertThat(memory.grow(1)).isEqualTo(GOLDEN_PAGES);
+    assertThat(memory.read(address)).isEqualTo((byte) 42);
+    memory.writeI32(address, 123);
+    assertThat(memory.readInt(address)).isEqualTo(123);
+    assertThat(memory.getNewPageCount()).isEqualTo(1);
+
+    memory.reset();
+    memory.grow(1);
+    assertThat(memory.readInt(address)).isZero();
+    assertThat(memory.getNewPageCount()).isZero();
+  }
+
+  @Test
   public void itIsolatesWritesBetweenMemoriesSharingAGolden() {
     byte[] bytes = golden();
     CopyOnWriteMemory.Golden golden = CopyOnWriteMemory.Golden.capture(bytes);

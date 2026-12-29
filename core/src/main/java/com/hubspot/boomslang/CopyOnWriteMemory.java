@@ -22,7 +22,7 @@ import run.endive.wasm.types.PassiveDataSegment;
  * is a set of immutable 4 KiB chunks plus a flat read table (entry {@code i} backs bytes {@code
  * [i * 4096, (i + 1) * 4096)}); all-zero chunks share one zero chunk. An instance reads through the
  * shared table until its first write, which clones the table and materializes a private copy of the
- * touched chunk; an ownership bitmap records which chunks are already private. {@code reset()}
+ * touched chunk; one extra byte of array length identifies a private chunk. {@code reset()}
  * drops all private state and points back at the shared table.
  */
 public final class CopyOnWriteMemory implements Memory {
@@ -32,9 +32,9 @@ public final class CopyOnWriteMemory implements Memory {
   private static final int COW_PAGE_SHIFT = 12;
   private static final int COW_PAGE_MASK = COW_PAGE_SIZE - 1;
   private static final int COW_PAGES_PER_WASM_PAGE = WASM_PAGE_SIZE / COW_PAGE_SIZE;
-  private static final long[] ZERO_OWNERSHIP = new long[ownershipWords(
-    RUNTIME_MAX_PAGES * COW_PAGES_PER_WASM_PAGE
-  )];
+  // Guest-visible chunks are exactly 4096 bytes. Keep one byte of inaccessible padding
+  // on private arrays so the write path can use the array length instead of a bitmap.
+  private static final int PRIVATE_LENGTH = COW_PAGE_SIZE + 1;
 
   private static final VarHandle SHORT_HANDLE = MethodHandles.byteArrayViewVarHandle(
     short[].class,
@@ -156,8 +156,6 @@ public final class CopyOnWriteMemory implements Memory {
   private final MemoryLimits limits;
   private final int callerMaxPages;
   private byte[][] reads;
-  private long[] ownership = ZERO_OWNERSHIP;
-  private boolean ownsOwnership;
   private Map<Integer, byte[]> hiddenRestores = Map.of();
   private boolean privateReads;
   private int totalPages;
@@ -215,11 +213,10 @@ public final class CopyOnWriteMemory implements Memory {
 
     validateInitialPrivatePages(initialPrivatePages, maximumPages());
     initialPrivatePages.forEach((index, bytes) -> {
-      byte[] page = bytes.clone();
+      byte[] page = Arrays.copyOf(bytes, PRIVATE_LENGTH);
       if (index < visibleChunkCount()) {
         ensurePrivateReads();
         reads[index] = page;
-        setOwned(index);
       } else {
         if (hiddenRestores.isEmpty()) {
           hiddenRestores = new HashMap<>();
@@ -606,8 +603,6 @@ public final class CopyOnWriteMemory implements Memory {
   public void reset() {
     totalPages = Math.max(goldenPages, limits.initialPages());
     reads = pristine;
-    ownership = ZERO_OWNERSHIP;
-    ownsOwnership = false;
     hiddenRestores = Map.of();
     privateReads = false;
     newPageCount = 0;
@@ -617,14 +612,13 @@ public final class CopyOnWriteMemory implements Memory {
   private byte[] writable(int addr) {
     int index = addr >>> COW_PAGE_SHIFT;
     byte[] page = reads[index];
-    return isOwned(index) ? page : materialize(index);
+    return page.length == PRIVATE_LENGTH ? page : materialize(index);
   }
 
   private byte[] materialize(int index) {
-    byte[] page = reads[index].clone();
+    byte[] page = Arrays.copyOf(reads[index], PRIVATE_LENGTH);
     ensurePrivateReads();
     reads[index] = page;
-    setOwned(index);
     if (index / COW_PAGES_PER_WASM_PAGE < goldenPages) {
       copiedPageCount++;
     } else {
@@ -667,8 +661,6 @@ public final class CopyOnWriteMemory implements Memory {
     );
     reads = Arrays.copyOf(reads, capacity);
     privateReads = true;
-    ownership =
-      ownsOwnership ? Arrays.copyOf(ownership, ownershipWords(capacity)) : ZERO_OWNERSHIP;
   }
 
   private void initializeReads(int from, int to) {
@@ -688,9 +680,6 @@ public final class CopyOnWriteMemory implements Memory {
     for (int index = from; index < to; index++) {
       byte[] restored = hiddenRestores.isEmpty() ? null : hiddenRestores.remove(index);
       reads[index] = restored == null ? golden.chunk(index) : restored;
-      if (restored != null) {
-        setOwned(index);
-      }
     }
     if (hiddenRestores.isEmpty()) {
       hiddenRestores = Map.of();
@@ -702,22 +691,6 @@ public final class CopyOnWriteMemory implements Memory {
       reads = reads.clone();
       privateReads = true;
     }
-  }
-
-  private static int ownershipWords(int capacity) {
-    return (capacity + Long.SIZE - 1) >>> 6;
-  }
-
-  private boolean isOwned(int index) {
-    return (ownership[index >>> 6] & (1L << (index & 63))) != 0;
-  }
-
-  private void setOwned(int index) {
-    if (!ownsOwnership) {
-      ownership = new long[ownershipWords(reads.length)];
-      ownsOwnership = true;
-    }
-    ownership[index >>> 6] |= 1L << (index & 63);
   }
 
   private void bounds(int addr, int size) {
