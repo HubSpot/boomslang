@@ -187,3 +187,21 @@ clean:
     rm -rf cpython/cpython-wasi/vendor
     rm -rf cpython/lib/pip-packages
     mvn clean || true
+
+# Prepare the same runtime for the Java, Rust and Python benchmark hosts.
+prepare-host-bench: python-stage
+    #!/usr/bin/env bash
+    set -euo pipefail
+    host=benchmarks/hosts
+    toolchains=()
+    if [[ -n "${MAVEN_TOOLCHAINS_FILE:-}" ]]; then
+        toolchains=(--toolchains "$MAVEN_TOOLCHAINS_FILE")
+    fi
+    mvn "${toolchains[@]}" -f core clean compile dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile="$PWD/core/target/host-classpath.txt"
+    cargo build --release --locked --manifest-path "$host/Cargo.toml" --target-dir "$host/target"
+    uv venv --allow-existing --python "${BENCH_PYTHON:-python3}" "$host/target/venv"
+    uv pip install --python "$host/target/venv/bin/python" wasmtime==36.0.0
+
+# Measure host startup, fresh instances and repeated execution.
+bench-hosts *args:
+    PYTHONPATH=boomslang-py/src benchmarks/hosts/target/venv/bin/python benchmarks/hosts/compare.py {{args}}
