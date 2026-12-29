@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import wasmtime
-from wasmtime import DirPerms, FilePerms, Linker, Store, WasiConfig
+from wasmtime import Linker, Store, WasiConfig
 
 from ._assets import usr_host_dir
 from ._async import AsyncHostRegistry
@@ -118,6 +118,16 @@ _CLEAR_STDIN_SCRIPT = (
 
 def _default_on_log(level: int, message: str) -> None:
     guest_logger.log(_LOG_LEVELS.get(level, logging.ERROR), "%s", message)
+
+
+def _preopen_read_only(wasi: WasiConfig, host: str, guest: str) -> None:
+    # wasmtime-py 48 replaced both permission enums with fs_mutable.
+    if hasattr(wasmtime, "DirPerms"):
+        wasi.preopen_dir(
+            host, guest, wasmtime.DirPerms.READ_ONLY, wasmtime.FilePerms.READ_ONLY
+        )
+    else:
+        wasi.preopen_dir(host, guest, fs_mutable=False)
 
 
 class Sandbox:
@@ -259,9 +269,7 @@ class Sandbox:
                 if name in host_for_name:
                     host, read_only = host_for_name[name]
                     if read_only:
-                        wasi.preopen_dir(
-                            host, name, DirPerms.READ_ONLY, FilePerms.READ_ONLY
-                        )
+                        _preopen_read_only(wasi, host, name)
                     else:
                         wasi.preopen_dir(host, name)
                 else:

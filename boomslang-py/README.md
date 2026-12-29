@@ -14,6 +14,14 @@ Wheels are published as GitHub release assets (not PyPI):
 pip install https://github.com/HubSpot/boomslang/releases/download/<tag>/boomslang-<version>-py3-none-any.whl
 ```
 
+The default PyPI install uses wasmtime-py 36–45. To use 48 LTS, install
+a matching platform wheel built from the 48 bindings with the patched
+48.0.11 C API and versioned as `wasmtime==48.0.11` alongside Boomslang.
+The stock 48.0.0 wheel can abort while compiling `boomslang.wasm`
+([upstream fix](https://github.com/bytecodealliance/wasmtime/pull/15050)).
+For the security fixes in [#78](https://github.com/HubSpot/boomslang/issues/78),
+use native runtime 48.0.11 or later on 48 LTS, or 36.0.24 or later on 36 LTS.
+
 From a source checkout: `just fetch-main-wasm && just python-stage`, then
 `pip install -e boomslang-py`.
 

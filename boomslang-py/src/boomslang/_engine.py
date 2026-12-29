@@ -31,7 +31,13 @@ class _Runtime:
         config = wasmtime.Config()
         config.epoch_interruption = True
         config.cache = True
-        config.max_wasm_stack = _MAX_WASM_STACK
+        if hasattr(wasmtime.Config, "max_wasm_stack"):
+            config.max_wasm_stack = _MAX_WASM_STACK
+        else:
+            # On 36, assigning the missing property silently does nothing.
+            from wasmtime import _bindings
+
+            _bindings.wasmtime_config_max_wasm_stack_set(config.ptr(), _MAX_WASM_STACK)
         self.engine = wasmtime.Engine(config)
         self.module = wasmtime.Module.from_file(self.engine, str(wasm_path()))
         self._ticker_lock = threading.Lock()
