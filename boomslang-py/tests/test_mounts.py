@@ -50,3 +50,32 @@ def test_tmp_is_writable(sandbox):
         "print(open('/tmp/scratch.txt').read())"
     )
     assert result.stdout == "tmp\n", result.stderr
+
+
+def test_read_only_preopen(tmp_path):
+    # Single-root images never preopen /usr separately. Exercise that path
+    # directly with a writable host directory and a tiny WASI guest.
+    import wasmtime
+
+    from boomslang.sandbox import _preopen_read_only
+
+    wasi = wasmtime.WasiConfig()
+    _preopen_read_only(wasi, str(tmp_path), "/usr")
+    wasi.preopen_dir(str(tmp_path), "/work")
+    store = wasmtime.Store()
+    store.set_wasi(wasi)
+    linker = wasmtime.Linker(store.engine)
+    linker.define_wasi()
+    module = wasmtime.Module(store.engine, """
+        (module
+          (import "wasi_snapshot_preview1" "path_create_directory"
+            (func $mkdir (param i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "subdir")
+          (func (export "mkdir") (param i32) (result i32)
+            (call $mkdir (local.get 0) (i32.const 0) (i32.const 6))))
+    """)
+    mkdir = linker.instantiate(store, module).exports(store)["mkdir"]
+    assert mkdir(store, 3) != 0  # /usr
+    assert mkdir(store, 4) == 0  # /work
+    assert (tmp_path / "subdir").is_dir()

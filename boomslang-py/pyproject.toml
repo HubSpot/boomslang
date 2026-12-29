@@ -8,9 +8,9 @@ dynamic = ["version"]
 description = "Sandboxed CPython 3.14 execution via WebAssembly (wasmtime)"
 readme = "README.md"
 requires-python = ">=3.10"
-# Upper bound is deliberate: wasmtime 47.x aborts while compiling boomslang.wasm
-# (bytecodealliance/wasmtime#13615).
-dependencies = ["wasmtime>=36,<46"]
+# 46 is untested. 47 and stock 48.0.0 abort compiling boomslang.wasm
+# (MemFlagsSetOverflow, bytecodealliance/wasmtime#15050).
+dependencies = ["wasmtime>=36,!=46.*,!=47.*,!=48.0.0,<49"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
