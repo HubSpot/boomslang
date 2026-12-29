@@ -15,7 +15,7 @@ from wasmtime import DirPerms, FilePerms, Linker, Store, WasiConfig
 from ._assets import usr_host_dir
 from ._async import AsyncHostRegistry
 from ._engine import DISARMED_DEADLINE_TICKS, runtime
-from ._layout import link_tree, protected_usr_copy, sync_dirs, unprotect_tree
+from ._layout import protected_usr_copy, sync_dirs
 from ._trampolines import define_boomslang_imports
 from .errors import (
     PythonCompilationError,
@@ -203,7 +203,8 @@ class Sandbox:
             root.mkdir()
             for name in ("work", "lib", "tmp"):
                 (root / name).mkdir()
-            link_tree(protected_usr_copy(usr_host_dir()), root / "usr")
+            self._usr_source = protected_usr_copy(usr_host_dir())
+            self._usr_stat = runtime().usr_cache.acquire(self._usr_source, root / "usr")
             self._root = root
             self._backing_work = root / "work"
             self._backing_lib = root / "lib"
@@ -322,7 +323,9 @@ class Sandbox:
             self._store = None
             self._async_registry.close()
             if self._root is not None:
-                unprotect_tree(self._root / "usr")
+                runtime().usr_cache.release(
+                    self._usr_source, self._root / "usr", self._usr_stat
+                )
             self._scratch.cleanup()
             if self._managed_work is not None:
                 self._managed_work.cleanup()
